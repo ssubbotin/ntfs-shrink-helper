@@ -1,0 +1,15 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>NtfsShrinkHelper-$(Version)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Version Condition="'$(Version)' == ''">0.0.1</Version>
+    <DefineConstants>ProductVersion=$(Version);AppFiles=$(AppFiles)</DefineConstants>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+  <Target Name="RequireAppFiles" BeforeTargets="BeforeBuild">
+    <Error Condition="'$(AppFiles)' == '' Or !Exists('$(AppFiles)\NtfsShrinkHelper.App.exe')" Text="Publish the app first and pass its full path as -p:AppFiles=..." />
+  </Target>
+</Project>
