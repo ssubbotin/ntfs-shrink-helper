@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NtfsShrinkHelper.App/NtfsShrinkHelper.App.csproj" />
+    <Project Path="src/NtfsShrinkHelper.Core/NtfsShrinkHelper.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NtfsShrinkHelper.Tests/NtfsShrinkHelper.Tests.csproj" />
+  </Folder>
+</Solution>
