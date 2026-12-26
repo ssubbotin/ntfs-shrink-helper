@@ -18,6 +18,13 @@ Disk Management often refuses to shrink a drive that has plenty of free space,
 because a small NTFS system file such as `$MFT` sits near the end and Windows
 will not move it. This tool shows where those pieces are and moves them.
 
+## Install
+
+Download the `.msi` from [Releases](https://github.com/ssubbotin/ntfs-shrink-helper/releases)
+and run it. It needs 64-bit Windows 10 or later, and .NET is included.
+
+The installer is not code-signed, so Windows may show a SmartScreen warning.
+
 ## Use
 
 1. Pick a drive, enter the target size in GB and press **Refresh**. Orange squares
@@ -63,6 +70,13 @@ PowerShell window:
 
     $env:NTFS_SHRINK_HELPER_VHD_TESTS = "1"
     dotnet test
+
+To build the installer:
+
+    dotnet publish src/NtfsShrinkHelper.App -c Release -r win-x64 --self-contained -p:Version=0.1.0 -o publish/app
+    dotnet build installer -c Release -p:Version=0.1.0 "-p:AppFiles=$pwd\publish\app" -o publish/msi
+
+Pushing a tag such as `v0.1.0` builds, tests and publishes a release.
 
 ## License
 
