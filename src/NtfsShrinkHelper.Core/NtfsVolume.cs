@@ -7,12 +7,12 @@ namespace NtfsShrinkHelper.Core;
 
 public sealed record SystemStream(string Name, IReadOnlyList<Extent> Extents);
 
-/// <summary>Read-only view of a mounted NTFS volume. Requires administrator rights.</summary>
+/// <summary>A mounted NTFS volume, opened read-only unless asked otherwise. Requires administrator rights.</summary>
 public sealed class NtfsVolume : IDisposable
 {
-    const uint GenericRead = 0x80000000, FileReadAttributes = 0x80;
+    const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, FileReadAttributes = 0x80;
     const uint ShareAll = 7, OpenExisting = 3, BackupSemantics = 0x02000000;
-    const uint GetNtfsVolumeData = 0x90064, GetVolumeBitmap = 0x9006F, GetRetrievalPointers = 0x90073, LookupStreamFromCluster = 0x901FC;
+    const uint GetNtfsVolumeData = 0x90064, GetVolumeBitmap = 0x9006F, GetRetrievalPointers = 0x90073, MoveFile = 0x90074, LookupStreamFromCluster = 0x901FC;
     const int ErrorHandleEof = 38, ErrorMoreData = 234;
 
     static readonly string[] SystemStreamNames =
@@ -25,15 +25,17 @@ public sealed class NtfsVolume : IDisposable
 
     readonly SafeFileHandle _volume;
     readonly string _root;
+    readonly bool _allowMoves;
 
     public long TotalClusters { get; }
     public int BytesPerCluster { get; }
 
-    public NtfsVolume(char driveLetter)
+    public NtfsVolume(char driveLetter, bool allowMoves = false)
     {
         if (!char.IsAsciiLetter(driveLetter)) throw new ArgumentException("Not a drive letter.", nameof(driveLetter));
+        _allowMoves = allowMoves;
         _root = $@"\\.\{char.ToUpperInvariant(driveLetter)}:";
-        _volume = Open(_root, GenericRead, 0);
+        _volume = Open(_root, allowMoves ? GenericRead | GenericWrite : GenericRead, 0);
         try
         {
             var data = new byte[128];
@@ -87,6 +89,19 @@ public sealed class NtfsVolume : IDisposable
         return end < 0 ? name : name[..end];
     }
 
+    /// <summary>Asks NTFS to relocate part of a stream. NTFS copies and journals the change, and refuses if the destination is in use.</summary>
+    public void Move(Move move)
+    {
+        // Windows accepts moves through a read-only handle, so this has to be enforced here.
+        if (!_allowMoves) throw new InvalidOperationException("The volume was opened without permission to move data.");
+        using var file = Open($@"{_root}\{move.Stream}", FileReadAttributes, BackupSemantics);
+        var data = new MoveFileData { File = file.DangerousGetHandle(), StartingVcn = move.Vcn, StartingLcn = move.To, ClusterCount = checked((uint)move.Count) };
+        bool ok = DeviceIoControl(_volume, MoveFile, ref data, Marshal.SizeOf<MoveFileData>(), 0, 0, out _, 0);
+        int error = ok ? 0 : Marshal.GetLastPInvokeError();
+        GC.KeepAlive(file);
+        if (!ok) throw new Win32Exception(error, $"Move {move.Stream}: {new Win32Exception(error).Message}");
+    }
+
     static List<Extent> ReadExtents(SafeFileHandle file)
     {
         var extents = new List<Extent>();
@@ -103,7 +118,7 @@ public sealed class NtfsVolume : IDisposable
             for (int i = 0; i < count; i++)
             {
                 long next = BitConverter.ToInt64(buffer, 16 + i * 16), lcn = BitConverter.ToInt64(buffer, 24 + i * 16);
-                if (lcn >= 0) extents.Add(new Extent(lcn, next - vcn)); // -1 is a sparse hole
+                if (lcn >= 0) extents.Add(new Extent(lcn, next - vcn, vcn)); // -1 is a sparse hole
                 vcn = next;
             }
             if (ok) return extents;
@@ -133,4 +148,10 @@ public sealed class NtfsVolume : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool DeviceIoControl(SafeFileHandle handle, uint code, byte[]? input, int inputLength, byte[] output, int outputLength, out int returned, nint overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle handle, uint code, ref MoveFileData input, int inputLength, nint output, int outputLength, out int returned, nint overlapped);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MoveFileData { public nint File; public long StartingVcn; public long StartingLcn; public uint ClusterCount; }
 }

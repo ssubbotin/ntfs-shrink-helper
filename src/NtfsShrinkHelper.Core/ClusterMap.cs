@@ -2,8 +2,8 @@ using System.Numerics;
 
 namespace NtfsShrinkHelper.Core;
 
-/// <summary>A contiguous run of clusters on the volume.</summary>
-public readonly record struct Extent(long Lcn, long Count)
+/// <summary>A contiguous run of clusters on the volume. <paramref name="Vcn"/> is its position inside the stream.</summary>
+public readonly record struct Extent(long Lcn, long Count, long Vcn = 0)
 {
     public long End => Lcn + Count;
 }
