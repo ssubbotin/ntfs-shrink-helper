@@ -11,11 +11,12 @@
             <TextBox x:Name="TargetSize" Width="80" VerticalContentAlignment="Center"/>
             <Button x:Name="Refresh" Content="_Refresh" Margin="16,0,0,0" Padding="14,4" IsDefault="True" Click="OnRefresh"/>
             <Button x:Name="MakeRoomButton" Content="_Make room" Margin="8,0,0,0" Padding="14,4" Click="OnMakeRoom"/>
+            <Button x:Name="ShrinkButton" Content="_Shrink" Margin="8,0,0,0" Padding="14,4" Click="OnShrink"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
             <WrapPanel x:Name="Legend" Margin="0,0,0,6"/>
             <TextBlock x:Name="Summary" TextWrapping="Wrap"/>
-            <ProgressBar x:Name="Busy" Height="4" Margin="0,8,0,0" IsIndeterminate="True" Visibility="Hidden"/>
+            <ProgressBar x:Name="Busy" Height="6" AutomationProperties.Name="Progress" Margin="0,8,0,0" IsIndeterminate="True" Visibility="Hidden"/>
             <TextBlock x:Name="Details" TextWrapping="Wrap" Margin="0,4,0,0" Text="Click a square to see what is in it."/>
         </StackPanel>
         <local:ClusterMapView x:Name="Map" SizeChanged="OnMapSizeChanged" ClipToBounds="True"/>

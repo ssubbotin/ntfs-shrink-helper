@@ -60,7 +60,9 @@ public class VirtualDiskTests(ITestOutputHelper log)
         Assert.True(limitAfter.MinimumBytes <= 700 * MiB);
 
         volume.Dispose();
-        disk.Shrink(700 * MiB);
+        Assert.Throws<InvalidOperationException>(() => WindowsTools.Shrink(disk.Letter, 100 * MiB)); // below the limit
+        Assert.Throws<InvalidOperationException>(() => WindowsTools.Shrink(disk.Letter, 2000 * MiB)); // would grow
+        Assert.Equal(700 * MiB, WindowsTools.Shrink(disk.Letter, 700 * MiB));
         Assert.InRange(new DriveInfo(root).TotalSize, 690 * MiB, 700 * MiB);
         Assert.Equal(before, Hashes(root));
         Assert.True(WindowsTools.FileSystemIsHealthy(disk.Letter));
@@ -101,12 +103,6 @@ public class VirtualDiskTests(ITestOutputHelper log)
                 if (new DriveInfo($"{Letter}:").VolumeLabel != "NSHTEST") throw new InvalidOperationException("The test volume did not appear.");
             }
             catch { Dispose(); throw; }
-        }
-
-        public void Shrink(long bytes)
-        {
-            string script = $"$ErrorActionPreference='Stop'; if ((Get-Volume -DriveLetter {Letter}).FileSystemLabel -ne 'NSHTEST') {{ throw 'Not the test disk' }}; Resize-Partition -DriveLetter {Letter} -Size {bytes}";
-            Start("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script);
         }
 
         public void Dispose()

@@ -11,6 +11,7 @@ public sealed record ShrinkLimit(long MinimumBytes, string? Blocker);
 public static class WindowsTools
 {
     /// <summary>Online, read-only file system scan. True when chkdsk reports no problems.</summary>
+    /// <remarks>chkdsk's own percentage and ETA are not exposed: on a large drive they jump backwards and are far off.</remarks>
     public static bool FileSystemIsHealthy(char drive) =>
         Run("chkdsk.exe", [$"{Letter(drive)}:", "/scan", "/perf"]).ExitCode == 0;
 
@@ -34,6 +35,32 @@ public static class WindowsTools
         if (code != 0 || parts is null || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out long minimum))
             throw new InvalidOperationException($"Windows did not report a shrink limit. {error.Trim()}");
         return new ShrinkLimit(minimum, parts[2].Length == 0 ? null : parts[2]);
+    }
+
+    /// <summary>
+    /// Has Windows shrink the partition, leaving the freed space unallocated. Refuses to grow it or go below Windows' own limit.
+    /// </summary>
+    /// <returns>The new partition size in bytes.</returns>
+    public static long Shrink(char drive, long bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bytes);
+        char d = Letter(drive);
+        long size = bytes / (1 << 20) * (1 << 20);
+        string script = $$"""
+            $ErrorActionPreference = 'Stop'
+            try {
+                $size = [uint64]{{size.ToString(CultureInfo.InvariantCulture)}}
+                if ($size -ge (Get-Partition -DriveLetter {{d}}).Size) { throw 'The new size is not smaller than the current size.' }
+                if ($size -lt (Get-PartitionSupportedSize -DriveLetter {{d}}).SizeMin) { throw 'Windows cannot shrink the drive that far right now.' }
+                Resize-Partition -DriveLetter {{d}} -Size $size
+                "RESULT|$((Get-Partition -DriveLetter {{d}}).Size)"
+            } catch { "FAILED|$($_.Exception.Message -replace '\s+', ' ')" }
+            """;
+        var (_, output, error) = Run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+        var lines = output.Split('\n').Select(l => l.Trim()).ToList();
+        if (lines.LastOrDefault(l => l.StartsWith("RESULT|")) is { } ok && long.TryParse(ok[7..], NumberStyles.None, CultureInfo.InvariantCulture, out long now)) return now;
+        string reason = lines.LastOrDefault(l => l.StartsWith("FAILED|"))?[7..] ?? error.Trim();
+        throw new InvalidOperationException($"Windows did not shrink {d}:. {reason}");
     }
 
     static char Letter(char drive) =>

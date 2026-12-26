@@ -70,10 +70,10 @@ public static class MakeRoom
 
     /// <summary>
     /// Runs the moves. The layout can change while this works, so it plans again after each pass
-    /// <paramref name="beforeMove"/> is called on the same thread before each move.
+    /// <paramref name="beforeMove"/> is called on the same thread before each move, with the pieces done and the total for this pass.
     /// It stops when nothing is left, a pass achieves nothing, or the pass limit is reached.
     /// </summary>
-    public static MakeRoomResult Run(NtfsVolume volume, long target, Action<string>? beforeMove = null)
+    public static MakeRoomResult Run(NtfsVolume volume, long target, Action<int, int>? beforeMove = null)
     {
         int moved = 0;
         List<string> problems = [];
@@ -84,7 +84,7 @@ public static class MakeRoom
             problems = [];
             for (int i = 0; i < plan.Moves.Count; i++)
             {
-                beforeMove?.Invoke($"Moving piece {i + 1} of {plan.Moves.Count}: {plan.Moves[i].Stream}");
+                beforeMove?.Invoke(i, plan.Moves.Count);
                 try { volume.Move(plan.Moves[i]); moved++; }
                 catch (Win32Exception ex) { problems.Add(ex.Message); }
             }

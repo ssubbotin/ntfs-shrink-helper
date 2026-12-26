@@ -8,8 +8,8 @@ that stop it from shrinking to a chosen size, and moves the ones NTFS allows.
 *Recorded on a temporary 8 GB virtual disk with `$MFT` scattered on purpose.
 Playback is slowed down.*
 
-> **Experimental.** This tool moves critical file system data. It has been tested
-> on virtual disks only. Back up first, and save your BitLocker recovery key if
+> **Experimental.** This tool moves critical file system data. Making room has been
+> run on virtual disks and one real drive. Back up first, and save your BitLocker recovery key if
 > the drive is encrypted.
 
 ## Why
@@ -24,7 +24,8 @@ will not move it. This tool shows where those pieces are and moves them.
    below the white line are NTFS system data in the way.
 2. Press **Make room** and confirm. The tool checks the file system, moves the
    pieces, checks again and shows the new limit reported by Windows.
-3. Shrink the drive in Windows Disk Management. This tool never resizes it.
+3. Press **Shrink** and confirm. Windows does the resizing and leaves the freed
+   space unallocated.
 
 Click a square to see the last file in it.
 
