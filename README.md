@@ -3,23 +3,51 @@
 A Windows tool that shows an NTFS volume as a map of squares, finds the files
 that stop it from shrinking to a chosen size, and moves the ones NTFS allows.
 
-> **Experimental.** The current version is a read-only preview: it shows the map
-> but does not move anything yet.
+![NTFS system pieces beyond the target being moved, on a demo disk](docs/make-room.gif)
 
-## Works now
+*Recorded on a temporary 8 GB virtual disk with `$MFT` scattered on purpose.
+Playback is slowed down.*
 
-- Cluster map: free, partly used and full squares, and NTFS system data
-- Target size marker, with the NTFS system pieces found beyond it
-- Click a square to see the last file in it
+> **Experimental.** This tool moves critical file system data. It has been tested
+> on virtual disks only. Back up first, and save your BitLocker recovery key if
+> the drive is encrypted.
 
-## Planned
+## Why
 
-- Move what is in the way through the documented `FSCTL_MOVE_FILE` interface,
-  never raw disk writes
-- File system check after moving
-- Tests on throwaway virtual disks
+Disk Management often refuses to shrink a drive that has plenty of free space,
+because a small NTFS system file such as `$MFT` sits near the end and Windows
+will not move it. This tool shows where those pieces are and moves them.
 
-Shrinking itself is left to Windows Disk Management.
+## Use
+
+1. Pick a drive, enter the target size in GB and press **Refresh**. Orange squares
+   below the white line are NTFS system data in the way.
+2. Press **Make room** and confirm. The tool checks the file system, moves the
+   pieces, checks again and shows the new limit reported by Windows.
+3. Shrink the drive in Windows Disk Management. This tool never resizes it.
+
+Click a square to see the last file in it.
+
+| Before | After |
+|---|---|
+| ![Before](docs/before.png) | ![After](docs/after.png) |
+
+## Safety
+
+- Moves go through the documented `FSCTL_MOVE_FILE` interface. NTFS does the
+  copying; the tool never writes to the raw disk.
+- Nothing moves if the file system check before it does not pass.
+- `$MFT` pieces are never split across several gaps. In testing, about 240 pieces
+  made `chkdsk` ask for an offline repair.
+
+## Limits
+
+- Ordinary files are left to Windows, which moves them while shrinking.
+- The page file, hibernation file and restore points have to be turned off in
+  Windows. The tool names the blocker Windows reports.
+- The start of `$MFT` cannot be moved, and the locations of `$LogFile` and
+  `$Bitmap` are not shown.
+- Clusters smaller than 4 KB are not supported.
 
 ## Build
 
@@ -27,6 +55,12 @@ Requires Windows and the .NET 10 SDK. The app needs administrator rights to read
 the volume layout.
 
     dotnet build
+    dotnet test
+
+The virtual disk tests are skipped by default. To run them, use an administrator
+PowerShell window:
+
+    $env:NTFS_SHRINK_HELPER_VHD_TESTS = "1"
     dotnet test
 
 ## License

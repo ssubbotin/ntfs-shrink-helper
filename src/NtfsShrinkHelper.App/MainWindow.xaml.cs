@@ -53,8 +53,7 @@ public partial class MainWindow : Window
             var snapshot = await Task.Run(() =>
             {
                 using var volume = new NtfsVolume(name[0]);
-                var streams = volume.ReadSystemStreams(out var unreadable);
-                return new Snapshot(name[0], volume.TotalClusters, volume.BytesPerCluster, volume.ReadBitmap(), streams, unreadable);
+                return Read(name[0], volume);
             });
             if (request != _request) return;
             _snapshot = snapshot;
@@ -71,18 +70,18 @@ public partial class MainWindow : Window
         finally { if (request == _request) Refresh.IsEnabled = true; }
     }
 
+    static Snapshot Read(char drive, NtfsVolume volume)
+    {
+        var streams = volume.ReadSystemStreams(out var unreadable);
+        return new Snapshot(drive, volume.TotalClusters, volume.BytesPerCluster, volume.ReadBitmap(), streams, unreadable);
+    }
+
     void Render()
     {
         if (_snapshot is not { } s) return;
         double size = s.Clusters * (double)s.BytesPerCluster / GiB;
-        long target = s.Clusters;
-        string? problem = null;
-        if (!string.IsNullOrWhiteSpace(TargetSize.Text))
-        {
-            if (double.TryParse(TargetSize.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double gb) && gb > 0 && gb <= size)
-                target = (long)(gb * GiB / s.BytesPerCluster);
-            else problem = $"Enter a target between 0 and {size:F1} GB. ";
-        }
+        bool valid = TryReadTarget(s, out long target);
+        string? problem = valid || string.IsNullOrWhiteSpace(TargetSize.Text) ? null : $"Enter a target between 0 and {size:F1} GB. ";
 
         Map.Show(ClusterMap.Build(s.Bitmap, s.Clusters, s.Streams.SelectMany(x => x.Extents), Map.Capacity), target);
 
@@ -99,9 +98,103 @@ public partial class MainWindow : Window
         Summary.Text = text;
     }
 
+    bool TryReadTarget(Snapshot s, out long target)
+    {
+        double size = s.Clusters * (double)s.BytesPerCluster / GiB;
+        target = s.Clusters;
+        if (!double.TryParse(TargetSize.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out double gb) || !(gb > 0 && gb < size)) return false;
+        target = Math.Max(1, (long)(gb * GiB / s.BytesPerCluster));
+        return true;
+    }
+
+    async void OnMakeRoom(object sender, RoutedEventArgs e)
+    {
+        await LoadAsync();
+        if (_snapshot is not { } s) return;
+        if (!TryReadTarget(s, out long target))
+        {
+            Details.Text = "Enter a target size smaller than the drive first.";
+            TargetSize.Focus();
+            return;
+        }
+
+        char drive = s.Drive;
+        SetWorking(true);
+        try
+        {
+            Details.Text = "Planning…";
+            var plan = await Task.Run(() => { using var volume = new NtfsVolume(drive); return MakeRoom.Plan(volume, target); });
+            string moved = "Nothing needed moving.";
+            if (plan.Moves.Count > 0)
+            {
+                if (!Confirm(plan, s)) { Details.Text = "Cancelled. Nothing was moved."; return; }
+
+                Details.Text = "Checking the file system before moving anything. This can take a few minutes…";
+                if (!await Task.Run(() => WindowsTools.FileSystemIsHealthy(drive)))
+                {
+                    Details.Text = $"Nothing was moved, because the file system check did not pass. Run \"chkdsk {drive}: /scan\" to see why.";
+                    return;
+                }
+
+                var result = await Task.Run(() =>
+                {
+                    using var volume = new NtfsVolume(drive, allowMoves: true);
+                    return MakeRoom.Run(volume, target, status =>
+                    {
+                        var now = Read(drive, volume);
+                        Dispatcher.Invoke(() => { _snapshot = now; Render(); Details.Text = status; }, System.Windows.Threading.DispatcherPriority.Background);
+                    });
+                });
+                await LoadAsync();
+
+                Details.Text = $"Moved {result.Moved} pieces. Checking the file system again…";
+                bool healthy = await Task.Run(() => WindowsTools.FileSystemIsHealthy(drive));
+                moved = $"Moved {result.Moved} pieces. " + (healthy ? "The file system check found no problems." : $"The file system check did not pass. Run \"chkdsk {drive}: /scan\" before doing anything else.");
+                if (result.Problems.Count > 0) moved += $" Some pieces could not be moved: {string.Join("; ", result.Problems)}.";
+                if (!healthy) { Details.Text = moved; return; }
+            }
+            if (plan.Blocked.Count > 0) moved += " " + string.Join(" ", plan.Blocked);
+
+            Details.Text = moved + " Asking Windows for the new shrink limit…";
+            var limit = await Task.Run(() => WindowsTools.ReadShrinkLimit(drive));
+            double minimum = limit.MinimumBytes / GiB;
+            Details.Text = moved + (limit.MinimumBytes <= target * (double)s.BytesPerCluster
+                ? $" Windows can now shrink {drive}: to {minimum:F1} GB. Use Disk Management to shrink it."
+                : $" Windows can only shrink {drive}: to {minimum:F1} GB{(limit.Blocker is null ? "" : $", because of {limit.Blocker}")}.");
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException) { Details.Text = ex.Message; }
+        finally { SetWorking(false); }
+    }
+
+    bool Confirm(MovePlan plan, Snapshot s)
+    {
+        var lines = plan.Moves.GroupBy(m => m.Stream).Select(g => $"  {g.Key}: {g.Count()} pieces, {g.Sum(m => m.Count) * (double)s.BytesPerCluster / (1 << 20):F1} MB");
+        string text = $"Move these NTFS system pieces to free space below the target on {s.Drive}:?\n\n{string.Join("\n", lines)}\n\n"
+            + "This is critical file system data, and this tool is experimental. Continue only if you have a backup.";
+        return MessageBox.Show(this, text, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+    }
+
+    void SetWorking(bool working)
+    {
+        _working = working;
+        Controls.IsEnabled = !working;
+        Busy.Visibility = working ? Visibility.Visible : Visibility.Hidden;
+        _clicks++; // drop any owner lookup still running
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (_working)
+        {
+            e.Cancel = true;
+            MessageBox.Show(this, "Please wait until the current work has finished.", Title);
+        }
+        base.OnClosing(e);
+    }
+
     async void OnCellClicked(Cell cell)
     {
-        if (_snapshot is not { } s) return;
+        if (_working || _snapshot is not { } s) return;
         string range = $"{cell.Start * (double)s.BytesPerCluster / GiB:F2}–{cell.End * (double)s.BytesPerCluster / GiB:F2} GB, {100.0 * cell.Used / (cell.End - cell.Start):F0}% used";
         var system = s.Streams.Where(x => x.Extents.Any(e => e.Lcn < cell.End && e.End > cell.Start)).Select(x => x.Name).ToList();
         string text = range + (system.Count > 0 ? $". System data: {string.Join(", ", system)}" : "");
@@ -119,4 +212,5 @@ public partial class MainWindow : Window
     }
 
     int _clicks;
+    bool _working;
 }
